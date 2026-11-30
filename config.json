@@ -1,7 +1,7 @@
 {
   "base_xml": "assets/design0009.xml",
   "output_dir": "runs",
-  "shap_e_dir": "../shap-e/shap-e-main_from_johnson/shap-e-main",
+  "shap_e_dir": "../shap-e-official",
   "cache_dir": "model_cache",
   "pad": {
     "joint_margin_mm": 5.0,

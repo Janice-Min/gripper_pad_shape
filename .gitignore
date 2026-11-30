@@ -1,5 +1,7 @@
 /runs/
 /random_objects/
+/runs_dual/
+/runs_dual_fixed/
 /.venv/
 /model_cache/
 /shap_e_model_cache/
