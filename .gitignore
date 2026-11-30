@@ -1,4 +1,5 @@
 /runs/
+/random_objects/
 /.venv/
 /model_cache/
 /shap_e_model_cache/
