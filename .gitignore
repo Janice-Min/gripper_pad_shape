@@ -1,7 +1,11 @@
-/runs/
+
 /random_objects/
+/random_objects_filtered/
+/runs/
 /runs_dual/
-/runs_dual_fixed/
+/runs_dual_100/
+/runs_dual_filtered
+/runs_dual_filtered_100/
 /.venv/
 /model_cache/
 /shap_e_model_cache/

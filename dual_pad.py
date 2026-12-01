@@ -1,149 +1,130 @@
 # =============================================================================
-# dual_pad.py 실행 안내
+# dual_pad.py | 통합 실행 안내 (Windows PowerShell)
 # =============================================================================
-# 목적
-#   proximal(근위 링크)과 distal(원위 링크)의 패드 형상을 각각 생성하고,
-#   다른 링크의 패드를 고정한 상태에서 순서대로 평가·선택한다.
-#   각 후보는 위·아래 손가락에 대칭으로 부착하는 한 종류의 패드 형상이다.
-#   이 파일을 generate_pads.py, optimize_embeddings.py, config.json,
-#   padopt/가 있는 프로젝트 폴더에 두고 가상환경을 활성화한 뒤 실행한다.
-#   아래 명령은 PowerShell에 한 줄로 입력하면 된다. 경로에 공백이 있으면
-#   --objects "C:\경로 이름\random_objects"처럼 해당 경로를 따옴표로 감싼다.
+# 기존 dual_pad.py + dual_pad_fast.py를 통합한 파일. 프로젝트 루트에 저장.
+# generate_pads.py, optimize_embeddings.py, config.json, padopt/는 그대로 사용.
+# 가상환경 활성화 후 아래 명령을 한 줄씩 실행한다.
 #
-# [1] 자주 사용하는 실행 명령
+# [1] 실행 명령어 예시
+# 최적화: 필터링 물체 100개, 각 링크 후보 100개, elite 12개, 1라운드.
+# python dual_pad.py run --objects random_objects_filtered --out runs_dual_filtered_100 --rounds 1 --count 100 --elites 12 --limit-objects 100 --device cuda --workers 4 --reuse-from runs_dual
 #
-# 전체 최적화: 5라운드, 매 라운드 링크별 후보 100개, 링크별 상위 12개 선택.
-#   python dual_pad.py run --objects random_objects --out runs_dual_documented --rounds 5 --count 100 --elites 12 --device cuda --skip-invalid-objects
-#   두 링크에서 합계 200개/라운드, 5라운드에서 총 1,000개 후보를 생성한다.
-#   --count 100은 평가 물체 수가 아니다. 물체 수는 --objects와
-#   --limit-objects, 메시 유효성 검사 결과로 정해진다.
+# 이어서 총 5라운드까지 실행 (같은 설정 유지, rounds만 증가).
+# python dual_pad.py run --objects random_objects_filtered --out runs_dual_filtered_100 --rounds 5 --count 100 --elites 12 --limit-objects 100 --device cuda --workers 4 --reuse-from runs_dual
 #
-# 소규모 실행: 파일명 순서상 첫 물체 3개, 1라운드, 링크별 후보 4개.
-#   python dual_pad.py run --objects random_objects --out runs_dual_smoke --rounds 1 --count 4 --elites 2 --limit-objects 3 --device cuda --skip-invalid-objects
+# 소규모 시험: 새 결과 폴더에서 링크별 4개, 물체 3개, elite 2개.
+# python dual_pad.py run --objects random_objects --out runs_dual_smoke --rounds 1 --count 4 --elites 2 --limit-objects 3 --device cuda --workers 2
 #
-# 파지 동작 점검: 평면 기준 패드로 첫 물체 3개의 시뮬레이션만 실행.
-#   python dual_pad.py check --objects random_objects --out runs_dual_check --limit-objects 3 --skip-invalid-objects
-#   check는 후보 생성·임베딩 학습 없이 상태, 점수, 들어 올린 높이를 출력한다.
-#   GUI는 열지 않는다. 아래 view --baseline으로 동작을 화면에서 확인한다.
+# Flat pad 파지 확인 (생성/학습/GUI 없음).
+# python dual_pad.py check --objects random_objects --out runs_dual_check --limit-objects 3
 #
-# 기준 패드 시각화: check 또는 run으로 해당 출력 폴더를 준비한 뒤 실행.
-#   python dual_pad.py view --out runs_dual_check --object object_0001 --baseline
+# Best pair + 평가에 포함된 물체 (이름으로 검색).
+# python dual_pad.py view --out runs_dual_filtered_100 --best --object object_0001
 #
-# 최종 선택 패드 시각화: 모든 라운드가 끝나 best_pair.json이 생성된 뒤 실행.
-#   python dual_pad.py view --out runs_dual_documented --object object_0001 --best
-#   시각화할 물체는 해당 실험에 포함된 물체여야 한다.
+# Best pair + 필터링 폴더의 원하는 물체 (평가 목록에 없어도 가능).
+# python dual_pad.py view --out runs_dual_filtered_100 --best --object random_objects_filtered/object_0045.obj
+# python dual_pad.py view --out runs_dual_filtered_100 --best --objects random_objects_filtered --object object_0045
 #
-# 도움말: python dual_pad.py --help
-#         python dual_pad.py run --help
-#         python dual_pad.py view --help
+# Best pair + 원본 500개 중 임의의 물체.
+# python dual_pad.py view --out runs_dual_filtered_100 --best --object random_objects/object_0045.obj
 #
-# [2] run / check 공통 옵션: 괄호 안은 기본값
+# Baseline (양쪽 flat pad) 비교.
+# python dual_pad.py view --out runs_dual_filtered_100 --baseline --object random_objects_filtered/object_0045.obj
 #
-# --config PATH (config.json)
-#   그리퍼 XML, Shap-E 경로, 생성·학습·평가 설정을 읽을 JSON 파일.
-#   run/check는 이 설정을 바탕으로 링크별 설정 파일을 --out에 저장한다.
-# --objects DIR (random_objects)
-#   평가할 원본 OBJ 폴더. 이 폴더 바로 아래의 *.obj만 파일명 순서로 읽는다.
-#   --limit-objects를 생략하면 원본 파일이 정확히 500개 있어야 한다.
-#   좌표 단위는 m이며, 각 축의 전체 폭은 10~100 mm여야 한다.
-# --out DIR (runs_dual)
-#   이번 실험의 설정, 물체 캐시, 패드, 평가 결과, 임베딩을 저장할 최상위 폴더.
-# --rounds N (5)
-#   최적화 라운드 수. 1 이상의 정수.
-# --count N (100)
-#   매 라운드 각 링크에서 생성할 패드 후보 수. 두 링크 합계는 2*N개.
-# --elites N (12)
-#   각 링크의 평가 순위에서 임베딩 학습에 사용할 상위 후보 수.
-#   1 <= elites <= count 조건을 만족해야 한다.
-# --limit-objects N (미지정)
-#   파일명 순서상 첫 N개 OBJ만 검사·평가한다. 물체를 무작위로 뽑지 않는다.
-#   1 <= N <= 폴더 내 OBJ 수. 일부가 잘못된 메시이면 유효 물체 수는 더 적다.
-# --skip-invalid-objects (기본: 끔)
-#   복구 불가능한 메시를 사유와 함께 기록하고 제외한다.
-#   지정하지 않으면 잘못된 메시가 있을 때 최적화를 시작하지 않고 중단한다.
-#   500개 중 1개를 제외하면 성공률 분모는 실제 평가한 499개가 된다.
-#   원본 OBJ는 수정·삭제하지 않는다. 유효 물체가 0개이면 항상 중단한다.
-# --device DEVICE (auto)
-#   Shap-E 생성·임베딩 학습 장치. auto는 CUDA 사용 가능 시 GPU, 아니면 CPU.
-#   cpu, cuda, cuda:0 등도 지정 가능하다. cuda는 CUDA 지원 PyTorch가 필요하다.
-#   MuJoCo 파지 시뮬레이션을 GPU로 전환하는 옵션은 아니다.
-# --shap-e-dir DIR (미지정 시 config.json의 shap_e_dir)
-#   shap_e/ 폴더를 포함하는 Shap-E 소스 저장소의 최상위 경로.
-# --allow-modified-mc (기본: 끔)
-#   수정된 marching-cubes 등가면 기준을 검사하는 제한에 예외를 허용한다.
-#   수정된 Shap-E 소스를 의도적으로 사용할 때 지정하며, 이 옵션 자체가
-#   Shap-E 소스나 패드 형상을 수정하는 것은 아니다.
-# --hold SECONDS (2.0 s)
-#   들어 올린 뒤 물체를 유지하는 시뮬레이션 시간. 양수여야 한다.
-#   전체 시뮬레이션 시간은 config의 닫기 시간 + 들어 올리기 시간 + hold이다.
-# --mass KG (0.05 kg = 50 g)
-#   평가 물체에 공통 적용할 질량. 양수여야 한다.
-# --x METRES (-0.075 m = -75 mm)
-#   물체 중심의 초기 월드 X 좌표. Y는 0, Z는 config의 position_z_m을 사용한다.
-# --contact-time SECONDS (0.015 s)
-#   패드 접촉 solref의 시간 상수. 0.002 s 이상이어야 한다.
-#   값을 바꾸면 접촉 응답이 달라진다. solref의 두 번째 값은 1.0으로 고정한다.
-# --friction VALUE (1.2)
-#   패드 접촉의 미끄럼 마찰계수. 양수여야 한다.
-#   비틀림·구름 마찰계수는 각각 0.005, 0.0001로 고정한다.
-# -h / --help
-#   해당 명령이 지원하는 옵션 목록을 출력하고 종료한다.
+# 원하는 distal/proximal 후보 직접 선택.
+# python dual_pad.py view --out runs_dual_filtered_100 --distal runs_dual_filtered_100/distal/round_000/pad_0007 --proximal runs_dual_filtered_100/proximal/round_000/pad_0012 --object random_objects_filtered/object_0045.obj
 #
-# check도 같은 옵션을 받지만, 후보 생성·임베딩 학습 단계는 실행하지 않는다.
-# 따라서 rounds는 반복 실행 횟수로 쓰이지 않고, count/elites는 후보 생성에
-# 쓰이지 않는다. device와 Shap-E 관련 옵션도 check의 시뮬레이션 장치를 바꾸지 않는다.
+# 특정 완료 라운드의 best pair 확인 (--round는 0부터 시작).
+# python dual_pad.py view --out runs_dual_filtered_100 --best --round 0 --object random_objects_filtered/object_0045.obj
+#
+# 도움말
+# python dual_pad.py --help
+# python dual_pad.py run --help
+# python dual_pad.py view --help
+# python dual_pad.py generate --help
+#
+# [2] run / check 옵션 (기본값)
+# --config config.json    : 기존 그리퍼 XML, 생성/학습/평가 설정 파일.
+# --objects random_objects : 평가할 원본 OBJ 폴더. 단위 m, 각 축 10~100 mm.
+# --out runs_dual          : 실험 결과 폴더. 기존 설정이 다르면 새 폴더 지정.
+# --rounds 5               : 총 라운드 수. 기존 완료 라운드를 포함한다.
+# --count 100              : 링크별 pad 후보 수. 한 라운드 총 200개.
+# --elites 12              : 링크별 상위 후보 수. 1 <= elites <= count.
+# --limit-objects N        : 파일명 순서상 첫 N개 OBJ. 생략하면 폴더 전체.
+# --skip-invalid-objects   : 불량 OBJ를 기록하고 제외. 기본은 오류 시 중단.
+# --device auto            : Shap-E 생성/학습 장치 (cuda, cpu, cuda:0 등).
+# --shap-e-dir DIR         : Shap-E 소스 경로. 생략 시 config 설정 사용.
+# --allow-modified-mc      : 수정된 marching cubes 사용 검사 예외 허용.
+# --hold 2.0               : 들어 올린 후 유지하는 시뮬레이션 시간(s).
+# --mass 0.05              : 모든 물체 공통 질량(kg).
+# --x -0.075               : 물체 중심 초기 X 위치(m). Y=0, Z는 config 값.
+# --contact-time 0.015     : pad 접촉 solref 시간 상수(s), >= 0.002.
+# --friction 1.2           : pad 미끄럼 마찰계수.
+# --workers N             : CPU 병렬 프로세스 수 (기본 min(4, CPU 논리 코어)).
+#                           Windows spawn 사용, 1~61. MuJoCo는 CPU 실행.
+# --reuse-from DIR        : 이전 실험 캐시를 가져올 폴더. 반복 지정 가능.
+#                           예: --reuse-from runs_dual --reuse-from runs_dual_100
+# --full-trials           : 조기 종료 끄기. 별도 결과 폴더 사용 권장.
+#                           기존 fast_execution.json의 모드와 달라지면 중단.
+# check는 flat pad 점검만 하며 생성/임베딩/병렬 캐시 평가 옵션은 사용하지 않는다.
 #
 # [3] view 옵션
-# --out DIR (runs_dual): 기존 실험 폴더. experiment.json의 물체 목록을 사용한다.
-# --object NAME (필수): object_0001, object_0001.obj 또는 기록된 원본 전체 경로.
-# --best: 전체 최적화 완료 후 --out/best_pair.json에 기록된 최종 패드 조합.
-# --baseline: 평면 기준 패드 조합. 최적화 완료 전에도 check/run 준비 후 사용 가능.
-# --distal DIR / --proximal DIR: 직접 선택한 두 링크의 후보 폴더를 각각 지정.
-#   --best, --baseline, 직접 지정한 경로 쌍 중 한 가지 방법을 사용한다.
-#   예: python dual_pad.py view --out runs_dual_documented --object object_0001 --distal runs_dual_documented/distal/round_000/pad_0000 --proximal runs_dual_documented/proximal/round_000/pad_0000
-#   viewer 창은 최종 상태에서도 유지되며, 확인 후 창을 닫으면 종료된다.
+# --out DIR               : 실험 결과 폴더 (config와 best_pair.json 읽기).
+# --object NAME_OR_PATH   : 필수. 물체 이름 또는 실제 OBJ 경로.
+# --objects DIR           : 이름으로 불러올 OBJ 폴더를 명시 (view 전용 선택 옵션).
+#                           생략 시 manifest, random_objects_filtered, random_objects 순서.
+# --best                  : 최종 best_pair.json. 완료된 결과만 사용.
+# --round N               : --best와 함께 특정 완료 라운드 선택 (0부터 시작).
+# --baseline              : 양쪽 flat reference pad 사용.
+# --distal DIR --proximal DIR : 사용자 지정 pad 후보 폴더 한 쌍.
+# --best / --baseline / 직접 지정 중 하나만 사용.
+# 외부 OBJ는 view_cache/에 전처리하며 experiment.json, 학습 점수는 변경하지 않는다.
+# GUI는 전체 시뮬레이션을 실행하고 최종 상태를 창을 닫을 때까지 유지한다.
+# python dual_pad.py view --out runs_dual_filtered_100 --best --object random_objects_filtered/object_0014.obj
 #
-# [4] generate: run이 내부적으로 호출하는 링크별 후보 생성 명령
-#   보통 직접 실행할 필요가 없다. run이 만든 해당 링크의 config를 사용한다.
-#   예: python dual_pad.py generate --role distal --config runs_dual_documented/distal_config.json --round 0 --count 100 --device cuda
-# --role {distal,proximal} (필수): 형상을 생성할 링크. config의 링크 종류와 맞춘다.
-# --config PATH (config.json): 해당 링크용 설정 JSON. 설정의 output_dir에 저장한다.
-# --round N (0): 생성할 라운드 번호. run의 --rounds와 다르며 0부터 시작한다.
-# --count N (생략 시 config의 generation.count): 이 호출에서 생성할 후보 수.
-# --embedding FILE (미지정): 이전 라운드의 next_embeddings.pt를 입력한다.
-#   round > 0일 때 반드시 지정한다. round 0은 기본적으로 텍스트 조건을 사용한다.
-# --device / --shap-e-dir / --allow-modified-mc: 위의 설명과 같다.
-#   generate는 --out, --objects, --elites를 받지 않는다.
 #
-# [5] 저장되는 파일: 아래 경로는 모두 --out 기준
-# objects_validation.json  : 검사한 물체 수, 유효·불량 개수, 불량 사유와 원본 경로.
-# objects_cache/           : 중심을 맞춘 시각화 메시, 충돌용 볼록 껍질, 전처리 정보.
-# distal_config.json / proximal_config.json : 실제 사용한 링크별 설정.
-# experiment.json          : 실험에 포함된 물체, 설정, 코드 등 입력 정보.
-# trials.sqlite            : 물체별 파지 결과 캐시. 중단 후 동일 실험 재실행 시 재사용.
-# distal/flat_reference/, proximal/flat_reference/ : 평면 기준 패드.
-# distal/round_000/pad_0000/ 등 : 생성한 패드 메시·surface.npz·메타데이터 등.
-# {distal,proximal}/round_000/evaluation/ranking.csv : 해당 링크의 후보 순위·성공률.
-# {distal,proximal}/round_000/evaluation/elites.json : 학습에 선택한 상위 후보 목록.
-# {distal,proximal}/round_000/evaluation/*_trials.csv : 물체별 파지 평가 결과.
-# {distal,proximal}/round_000/next_embeddings.pt     : 다음 라운드 생성 조건 임베딩.
-# round_000/best_pair.json  : 해당 라운드에서 선택한 패드 조합.
-# history.csv              : 완료된 라운드별 선택 결과와 점수.
-# best_pair.json           : 모든 라운드가 완료된 뒤 저장되는 최종 선택 결과.
-#   round_000은 첫 라운드이며, 두 번째는 round_001, 다섯 번째는 round_004이다.
-#   {distal,proximal}은 두 실제 폴더를 줄여 쓴 표기이며 파일명 일부가 아니다.
+# [4] generate (내부 호출; 직접 실행 가능)
+# python dual_pad.py generate --role distal --config runs_dual_filtered_100/distal_config.json --round 0 --count 100 --device cuda
+# --role distal|proximal : 생성할 링크. 필수.
+# --config PATH         : 링크별 설정 파일.
+# --round N             : 생성 라운드 (0부터 시작, 기본 0).
+# --count N             : 생성 후보 수. 생략 시 config 값.
+# --embedding FILE      : 이전 라운드 next_embeddings.pt (round > 0 필수).
+# --device / --shap-e-dir / --allow-modified-mc : run과 동일.
 #
-# [6] 재실행과 기존 실험 폴더
-#   동일한 코드·설정·물체·모델 옵션으로 같은 --out을 지정하면 완료 결과를
-#   재사용한다. 중단된 시점에 따라 완료 표시가 없는 작업은 다시 실행될 수 있다.
-#   설정이나 입력이 바뀌면 새 --out을 사용한다.
-#   이 코드는 파일 전체의 해시를 기록하므로 주석만 수정해도 기존 experiment.json과
-#   달라진다. 이미 시작한 실험을 재개하려면 교체 전 코드를 유지하거나,
-#   이 주석 추가본으로 실행할 때 runs_dual_documented처럼 새 출력 폴더를 지정한다.
+# [5] 결과 저장 및 재사용
+# experiment.json          : 실험 입력/코드 기록. 임의 수정 금지.
+# distal_config.json / proximal_config.json : 링크별 설정.
+# objects_cache/           : 평가 OBJ 및 충돌용 convex hull.
+# view_cache/              : 외부 OBJ 시각화용 전처리 (학습과 분리).
+# trials.sqlite            : 기존 순차 평가 캐시 (있으면 읽기 전용 재사용).
+# trials_fast.sqlite       : 통합 병렬 평가/가져온 결과 캐시 (물체별 커밋).
+# fast_execution.json      : 빠른 평가 모드/코드 및 실험 호환 정보.
+# fast_execution.legacy.json : 구버전 fast 실행 기록 백업 (전환 시 생성 가능).
+# distal/, proximal/       : flat_reference 및 round_000/pad_XXXX 형상/latent.
+# .../evaluation/ranking.csv, elites.json, *_trials.csv : 점수/선정/물체별 결과.
+# .../next_embeddings.pt   : 다음 라운드 조건 임베딩.
+# round_000/best_pair.json : 완료 라운드 최적 조합. history.csv : 라운드 점수.
+# best_pair.json           : 마지막 완료 최적 조합.
+# 조기 종료 행의 metrics_complete=False, early_terminated=True: 점수는 유효하지만
+# 전체 시간의 물리 지표는 불완전하다. 전체 지표 분석은 full-trials 사용.
+# 이전 두 첨부 파일의 해시만 명시적으로 호환하며 나머지 코드/설정/형상은 검증.
+# 동일 폴더 재실행은 기존 설정과 물체 목록을 유지해야 한다. --rounds는 늘릴 수 있다.
+# 중단 전에 커밋한 평가를 재사용한다. runs_dual 등 원본 캐시 폴더는 보존한다.
 # =============================================================================
 
 """Dual-link Shap-E pad optimization. Place beside generate_pads.py in original repo."""
+import os
+# CPU 병렬 평가에서 BLAS의 중첩 스레드로 인한 과부하를 방지한다.
+for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+    os.environ[_name] = '1'
 import argparse
+import inspect
+import multiprocessing as mp
+import textwrap
+import hashlib
+import shutil
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 import copy
 import csv
 import json
@@ -316,6 +297,42 @@ def object_meshes(path):
     raise ValueError('Invalid convex hull after normalization and normal repair: ' + '; '.join(errors))
 
 
+class InvalidObject(ValueError):
+    pass
+
+
+def prepare_object(p, target):
+    """Preprocess one OBJ, sharing the original evaluation geometry pipeline."""
+    p = Path(p).resolve()
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    sha = file_sha(p)
+    stem = f'{p.stem}_{sha[:12]}_geom{OBJECT_PREPROCESS_VERSION}'
+    visual = target / f'{stem}.obj'
+    hull_path = target / f'{stem}_hull.obj'
+    meta = visual.with_suffix('.json')
+    record = None
+    if meta.exists() and visual.exists() and hull_path.exists():
+        record = read_json(meta)
+        if record.get('preprocess_version') != OBJECT_PREPROCESS_VERSION or record.get('sha') != sha:
+            record = None
+    if record is None:
+        try:
+            mesh, hull, method = object_meshes(p)
+        except ValueError as exc:
+            raise InvalidObject(str(exc)) from exc
+        mesh.export(visual)
+        hull.export(hull_path)
+        record = dict(name=p.stem, source=str(p), sha=sha, visual=str(visual.resolve()),
+                      hull=str(hull_path.resolve()), half_height=float(mesh.extents[2]/2),
+                      dims_mm=(mesh.extents*1000).tolist(), watertight=bool(mesh.is_watertight),
+                      hull_volume_m3=float(hull.volume), preprocessing=method,
+                      preprocess_version=OBJECT_PREPROCESS_VERSION)
+        save_json(meta, record)
+    record['source'] = str(p)
+    return record
+
+
 def prepare_objects(folder, out, limit, skip_invalid=False):
     """모든 물체를 검사하고 제외 사유와 실제 평가 물체 수를 저장한다.
 
@@ -325,8 +342,6 @@ def prepare_objects(folder, out, limit, skip_invalid=False):
     files = sorted(p for p in Path(folder).glob('*.obj') if p.is_file())
     if not files:
         raise ValueError('No OBJ files in --objects')
-    if limit is None and len(files) != 500:
-        raise ValueError(f'Expected 500 OBJ files, found {len(files)}; use --limit-objects for a smoke test')
     if limit is not None:
         if limit < 1 or limit > len(files):
             raise ValueError('Invalid object limit')
@@ -338,36 +353,13 @@ def prepare_objects(folder, out, limit, skip_invalid=False):
     invalid = []
     print(f'[objects] validating {len(files)} meshes (skip_invalid={skip_invalid})', flush=True)
     for p in files:
-        sha = file_sha(p)
-        # 새 전처리 결과는 별도 파일에 저장해 기존 실험의 캐시를 덮어쓰지 않는다.
-        stem = f'{p.stem}_{sha[:12]}_geom{OBJECT_PREPROCESS_VERSION}'
-        visual = target / f'{stem}.obj'
-        hull_path = target / f'{stem}_hull.obj'
-        meta = visual.with_suffix('.json')
-        record = None
-        if meta.exists() and visual.exists() and hull_path.exists():
-            record = json.loads(meta.read_text(encoding='utf-8'))
-            if record.get('preprocess_version') != OBJECT_PREPROCESS_VERSION or record.get('sha') != sha:
-                record = None
-        if record is None:
-            try:
-                mesh, hull, method = object_meshes(p)
-            except ValueError as exc:
-                reason = str(exc)
-                invalid.append(dict(name=p.stem, source=str(p.resolve()), sha=sha, reason=reason))
-                print(f'[objects] INVALID {p.name}: {reason}', flush=True)
-                continue
-            # 저장 실패를 형상 불량으로 오인하지 않도록 예외 처리 밖에서 저장한다.
-            mesh.export(visual)
-            hull.export(hull_path)
-            record = dict(name=p.stem, source=str(p.resolve()), sha=sha, visual=str(visual.resolve()),
-                          hull=str(hull_path.resolve()), half_height=float(mesh.extents[2]/2),
-                          dims_mm=(mesh.extents*1000).tolist(), watertight=bool(mesh.is_watertight),
-                          hull_volume_m3=float(hull.volume), preprocessing=method,
-                          preprocess_version=OBJECT_PREPROCESS_VERSION)
-            save_json(meta, record)
-        record['source'] = str(p.resolve())
-        records.append(record)
+        try:
+            records.append(prepare_object(p, target))
+        except InvalidObject as exc:
+            reason = str(exc)
+            invalid.append(dict(name=p.stem, source=str(p.resolve()), sha=file_sha(p), reason=reason))
+            print(f'[objects] INVALID {p.name}: {reason}', flush=True)
+            continue
     report = out / 'objects_validation.json'
     save_json(report, dict(preprocess_version=OBJECT_PREPROCESS_VERSION,
                            source_directory=str(Path(folder).resolve()), selected_count=len(files),
@@ -463,40 +455,338 @@ def trial(configs, pair, obj, visualize=False):
     return result
 
 
+# Patch only the worker's private copy, never modify the original evaluator file.
+# These tests are irreversible under the existing binary success predicate.
+NEEDLE = '            if t < window_start or step % stride:\n'
+EARLY = '''            if (not visualize and until is None and (
+                    drop_time is not None or max_drift * 1000 > e["translation_limit_mm"]
+                    or max_rot > e["rotation_limit_deg"] or floor_seen or support_seen)):
+                reason = ("floor_contact" if floor_seen else "support_contact" if support_seen
+                          else "drop" if drop_time is not None else "translation_limit"
+                          if max_drift * 1000 > e["translation_limit_mm"] else "rotation_limit")
+                return {**result, "status": "ok", "success": 0, "pad_success": 0,
+                        "score": 0, "early_terminated": True, "termination_reason": reason,
+                        "metrics_complete": False, "simulated_s": float(data.time),
+                        "contact_fraction": None, "pad_contact_fraction": None,
+                        "mean_normal_force_N": None, "max_drift_mm": max_drift * 1000,
+                        "max_rotation_deg": max_rot, "max_tendon_force_N": max_tendon,
+                        "floor_contact": int(floor_seen), "support_contact": int(support_seen),
+                        "lift_achieved_mm": None, "drop_time_s": drop_time,
+                        "held_after_lift": None, "disturbances_survived": None}
+'''
+
+
+def install_early_stop():
+    src = textwrap.dedent(inspect.getsource(evaluation.single_trial))
+    if src.count(NEEDLE) != 1 or 'def single_trial(' not in src:
+        raise RuntimeError('Unsupported evaluation.py version; early-stop insertion point not found.')
+    exec(compile(src.replace(NEEDLE, EARLY + NEEDLE), '<dual_pad:single_trial>', 'exec'), evaluation.__dict__)
+
+
+def worker_init(early):
+    if early:
+        install_early_stop()
+
+
+def worker_trial(configs, pair, obj):
+    return trial(configs, pair, obj)
+
+
+def normalized_result(result, origin):
+    r = dict(result)
+    if r.get('score') not in (0, 1) or r.get('success') != r['score']:
+        raise ValueError('Cache result does not use the expected binary success score.')
+    r.setdefault('early_terminated', False)
+    r.setdefault('termination_reason', '')
+    r.setdefault('metrics_complete', r.get('status') == 'ok')
+    r.setdefault('simulated_s', None)
+    r['cache_origin'] = origin
+    return r
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding='utf-8'))
+
+
+def readonly_db(path):
+    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=30)
+
+
+@lru_cache(maxsize=8192)
+def sha(path):
+    return file_sha(path)
+
+
+def pair_key(pair):
+    # Exactly the old implementation, including the old absolute candidate paths.
+    return digest({role: [str(Path(pair[role]).resolve()), sha(Path(pair[role]) / 'surface.npz')]
+                   for role in ROLES})
+
+
+@lru_cache(maxsize=8192)
+def same_pad(current, previous):
+    if not all((p / 'surface.npz').is_file() for p in (current, previous)):
+        return False
+    a, b = current / 'surface.npz', previous / 'surface.npz'
+    if sha(a) != sha(b):
+        with np.load(a, allow_pickle=False) as x, np.load(b, allow_pickle=False) as y:
+            if set(x.files) != set(y.files) or any(x[k].dtype != y[k].dtype or not np.array_equal(x[k], y[k]) for k in x.files):
+                return False
+    for name in ('pad_upper.stl', 'pad_lower.stl'):
+        if not (current / name).is_file() or not (previous / name).is_file():
+            return False
+        if sha(current / name) != sha(previous / name):
+            return False
+    return True
+
+
+# Only these exact uploaded predecessor sources (and newline/BOM variants) are trusted.
+LEGACY_DUAL_HASHES = ['253c228e97384de66317aa75b8e2ebe0f3ce90b51aa9a69879119ef1fecbe3ed', '3af878f71d241c76af8b76f9276f1f71684eac3b042c61c691c3dacc0db1b9f8', '7263e54a84ac65c59700f63bb125ad1ec86f0be511e0202307f0c2a21a198e8e', 'cd96ffaafa0f0ea1c2c293b64ac55418944d776b06c16a35bcf4f71d7c2c1bc5']
+LEGACY_FAST_HASHES = ['280daca805f4953c733d4141f9d3b5c273b0a2025599555293b31d1b23ed0c31', '5659eaf2713ca28bcd37c5f62bbb7879e4162c7cac4b82624f1d90cb0562e02f', 'd132ad6f1156909baa340d7e826c84979a9bd21a0ff8b724cb4d62b6f387db87', 'd8d4b96ce6fc8f8205faf70a473fbd6df621902b9d389c5401acf5489750fc22']
+
+
+@lru_cache(maxsize=1)
+def current_code_hashes():
+    raw = Path(__file__).read_bytes().replace(b'\r\n', b'\n').removeprefix(b'\xef\xbb\xbf')
+    return {hashlib.sha256(prefix + data).hexdigest()
+            for prefix in (b'', b'\xef\xbb\xbf')
+            for data in (raw, raw.replace(b'\n', b'\r\n'))}
+
+
+def compatible_code(a, b):
+    a, b = dict(a or {}), dict(b or {})
+    x, y = a.pop('dual_pad.py', None), b.pop('dual_pad.py', None)
+    trusted = set(LEGACY_DUAL_HASHES) | current_code_hashes()
+    return a == b and x in trusted and y in trusted
+
+
+def compatible_manifest(current, previous):
+    a, b = dict(current), dict(previous)
+    return compatible_code(a.pop('code', None), b.pop('code', None)) and a == b
+
+
+def validate_fast_manifest(root, early=None):
+    path = root / 'fast_execution.json'
+    protocol = read_json(path)
+    if (protocol.get('experiment_sha') != file_sha(root / 'experiment.json')
+            or protocol.get('wrapper_sha') not in set(LEGACY_FAST_HASHES) | current_code_hashes()
+            or type(protocol.get('early_stop')) is not bool
+            or (early is not None and protocol['early_stop'] != early)):
+        raise RuntimeError(f'Fast cache protocol mismatch: {path}. Preserve old files; use a fresh --out or matching settings.')
+    return protocol
+
+
+def compare_protocol(current, previous):
+    # Strict: a changed file may mean a changed physical simulation.
+    if not compatible_code(current.get('code'), previous.get('code')) or current.get('xml_sha') != previous.get('xml_sha'):
+        raise RuntimeError('Cache reuse refused: unrecognized code or different base XML. Preserve original files; do not edit manifests.')
+    for role in ROLES:
+        a, b = current['configs'][role], previous['configs'][role]
+        for key in ('pad', 'evaluation', 'dual_contact'):
+            if a.get(key) != b.get(key):
+                raise RuntimeError(f'Cache reuse refused: {role}.{key} differs.')
+
+
+class PreviousCache:
+    def __init__(self, root, current, early):
+        self.root = Path(root).resolve()
+        self.manifest = read_json(self.root / 'experiment.json')
+        compare_protocol(current, self.manifest)
+        self.early = early
+        self.dbs = []
+        if (self.root / 'trials_fast.sqlite').is_file():
+            validate_fast_manifest(self.root)
+            self.dbs.append(readonly_db(self.root / 'trials_fast.sqlite'))
+        if (self.root / 'trials.sqlite').is_file():
+            self.dbs.append(readonly_db(self.root / 'trials.sqlite'))
+        if not self.dbs:
+            raise FileNotFoundError(f'No trial cache in {self.root}')
+        self.objects = {(x['name'], x['sha']): x for x in self.manifest['objects']}
+        self.compatible_objects = set()
+        for obj in current['objects']:
+            key = obj['name'], obj['sha']
+            old = self.objects.get(key)
+            if old is None:
+                continue
+            attrs = ('dims_mm', 'half_height', 'preprocess_version')
+            if any(obj.get(k) != old.get(k) for k in attrs):
+                continue
+            if all(Path(obj[k]).is_file() and Path(old[k]).is_file() and sha(Path(obj[k])) == sha(Path(old[k])) for k in ('visual', 'hull')):
+                self.compatible_objects.add(key)
+        print(f'[reuse] {self.root}: {len(self.compatible_objects)}/{len(current["objects"])} compatible objects', flush=True)
+
+    def key_for(self, configs, pair):
+        old_pair = {}
+        for role in ROLES:
+            current = Path(pair[role]).resolve()
+            try:
+                rel = current.relative_to(Path(configs[role]['output_dir']).resolve())
+            except ValueError:
+                return None
+            old = Path(self.manifest['configs'][role]['output_dir']).resolve() / rel
+            if not same_pad(current, old):
+                return None
+            old_pair[role] = old
+        return pair_key(old_pair)
+
+    def get(self, key, obj):
+        if key is None or (obj['name'], obj['sha']) not in self.compatible_objects:
+            return None
+        for db in self.dbs:
+            row = db.execute('SELECT result FROM trials WHERE pair=? AND object=?', (key, obj['sha'] + obj['name'])).fetchone()
+            if row:
+                result = json.loads(row[0])
+                if self.early or not result.get('early_terminated', False):
+                    return result
+        return None
+
+    def close(self):
+        for db in self.dbs:
+            db.close()
+
+
+class FastEvaluator:
+    def __init__(self, out, sources, workers, early):
+        self.out = Path(out).resolve()
+        self.sources = [Path(x).resolve() for x in sources]
+        self.workers = workers
+        self.early = early
+        self.pool = self.db = self.legacy_db = None
+        self.old = []
+        self.ready = False
+
+    def start(self):
+        current = read_json(self.out / 'experiment.json')
+        protocol = dict(experiment_sha=file_sha(self.out / 'experiment.json'), early_stop=self.early,
+                        wrapper_sha=file_sha(Path(__file__)))
+        manifest = self.out / 'fast_execution.json'
+        if manifest.exists():
+            validate_fast_manifest(self.out, self.early)
+        elif (self.out / 'trials_fast.sqlite').exists():
+            raise RuntimeError('Unverified trials_fast.sqlite: fast_execution.json is missing.')
+        # Verify source caches and the evaluator before opening a new writable DB.
+        if self.early and inspect.getsource(evaluation.single_trial).count(NEEDLE) != 1:
+            raise RuntimeError('Unsupported evaluation.py version for early termination.')
+        if (self.out / 'trials.sqlite').is_file():
+            self.legacy_db = readonly_db(self.out / 'trials.sqlite')
+        for source in dict.fromkeys(self.sources):
+            if source != self.out:
+                self.old.append(PreviousCache(source, current, self.early))
+        if manifest.exists() and read_json(manifest)['wrapper_sha'] in LEGACY_FAST_HASHES:
+            backup = self.out / 'fast_execution.legacy.json'
+            if not backup.exists():
+                shutil.copy2(manifest, backup)
+            save_json(manifest, protocol)
+        elif not manifest.exists():
+            save_json(manifest, protocol)
+        self.db = sqlite3.connect(self.out / 'trials_fast.sqlite', timeout=30)
+        self.db.execute('CREATE TABLE IF NOT EXISTS trials (pair TEXT, object TEXT, result TEXT, PRIMARY KEY(pair, object))')
+        self.db.commit()
+        self.ready = True
+        print(f'[fast] workers={self.workers}, early_stop={self.early}', flush=True)
+
+    def store(self, key, obj, result):
+        self.db.execute('INSERT OR REPLACE INTO trials VALUES (?,?,?)', (key, obj['sha'] + obj['name'], json.dumps(result, allow_nan=False)))
+        self.db.commit()
+
+    def __call__(self, configs, pair, objects):
+        if not self.ready:
+            self.start()
+        key = pair_key(pair)
+        old_keys = [(source, source.key_for(configs, pair)) for source in self.old]
+        rows = [None] * len(objects)
+        missing = []
+        counts = dict(fast=0, local=0, imported=0, simulated=0)
+        start = time.perf_counter()
+        for i, obj in enumerate(objects):
+            objkey = obj['sha'] + obj['name']
+            q = 'SELECT result FROM trials WHERE pair=? AND object=?'
+            cached = self.db.execute(q, (key, objkey)).fetchone()
+            if cached and (self.early or not json.loads(cached[0]).get('early_terminated', False)):
+                result = normalized_result(json.loads(cached[0]), 'fast_cache')
+                counts['fast'] += 1
+            else:
+                cached = self.legacy_db.execute(q, (key, objkey)).fetchone() if self.legacy_db is not None else None
+                if cached:
+                    result = normalized_result(json.loads(cached[0]), 'local_original_cache')
+                    counts['local'] += 1
+                else:
+                    result = None
+                    for source, old_key in old_keys:
+                        value = source.get(old_key, obj)
+                        if value is not None:
+                            result = normalized_result(value, 'import:' + source.root.name)
+                            counts['imported'] += 1
+                            break
+                    if result is None:
+                        missing.append(i)
+                        continue
+                self.store(key, obj, result)
+            rows[i] = {'object': obj['name'], **result}
+        print(f'[cache] {Path(pair["distal"]).name}/{Path(pair["proximal"]).name}: '
+              f'fast={counts["fast"]}, local={counts["local"]}, imported={counts["imported"]}, pending={len(missing)}', flush=True)
+        if missing:
+            if self.pool is None:
+                self.pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=mp.get_context('spawn'), initializer=worker_init, initargs=(self.early,))
+            iterator = iter(missing)
+            pending = {}
+            def submit():
+                i = next(iterator, None)
+                if i is not None:
+                    pending[self.pool.submit(worker_trial, configs, pair, objects[i])] = i
+            for _ in range(min(len(missing), 2 * self.workers)):
+                submit()
+            last = time.perf_counter()
+            while pending:
+                finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for f in finished:
+                    i = pending.pop(f)
+                    result = normalized_result(f.result(), 'new_simulation')
+                    self.store(key, objects[i], result)
+                    rows[i] = {'object': objects[i]['name'], **result}
+                    counts['simulated'] += 1
+                    submit()
+                if time.perf_counter() - last >= 10 or not pending:
+                    print(f'[evaluate] {len(objects)-len(missing)+counts["simulated"]}/{len(objects)} | new={counts["simulated"]}/{len(missing)} | {time.perf_counter()-start:.1f}s', flush=True)
+                    last = time.perf_counter()
+        return sum(x['score'] for x in rows), rows
+
+    def close(self):
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+        for source in self.old:
+            source.close()
+        if self.legacy_db is not None:
+            self.legacy_db.close()
+        if self.db is not None:
+            self.db.close()
+
+
 def write_csv(path, rows):
-    if not rows: return
+    # Mixed old/full/early-stopped rows have different fields; preserve all columns.
+    if not rows:
+        return
+    fields = list(dict.fromkeys(k for r in rows for k in r))
+    path = Path(path)
     tmp = path.with_suffix('.tmp')
     with tmp.open('w', newline='', encoding='utf-8-sig') as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader(); w.writerows(rows)
     tmp.replace(path)
 
 
-def pair_score(db, configs, pair, objects):
-    # Cache at object level; each result is committed so interrupted runs resume.
-    key = digest({r: [str(Path(pair[r]).resolve()), file_sha(Path(pair[r])/'surface.npz')] for r in ROLES})
-    rows = []
-    for i, obj in enumerate(objects):
-        row = db.execute('SELECT result FROM trials WHERE pair=? AND object=?', (key, obj['sha']+obj['name'])).fetchone()
-        if row:
-            result = json.loads(row[0])
-        else:
-            result = trial(configs, pair, obj)
-            db.execute('INSERT INTO trials VALUES (?,?,?)', (key, obj['sha']+obj['name'], json.dumps(result, allow_nan=False)))
-            db.commit()
-        rows.append({'object': obj['name'], **result})
-    return sum(x['score'] for x in rows), rows
 
 
-def rank_role(db, configs, role, candidates, incumbent, objects, folder, elite_count):
+def rank_role(evaluator, configs, role, candidates, incumbent, objects, folder, elite_count):
     folder.mkdir(parents=True, exist_ok=True)
     partner = next(r for r in ROLES if r != role)
     reference = incumbent.copy()
-    base_score, base_rows = pair_score(db, configs, reference, objects)
+    base_score, base_rows = evaluator(configs, reference, objects)
     write_csv(folder/'incumbent_trials.csv', base_rows)
     rows = []
     for i, candidate in enumerate(candidates):
         pair = {**reference, role: candidate}
-        score, details = pair_score(db, configs, pair, objects)
+        score, details = evaluator(configs, pair, objects)
         write_csv(folder/(candidate.name+'_trials.csv'), details)
         rows.append(dict(candidate_id=candidate.name, candidate_dir=str(candidate.resolve()), score=score,
                          max_score=len(objects), success_rate=score/len(objects),
@@ -531,10 +821,13 @@ def run(args):
                     code={str(p.resolve().relative_to(ROOT)):file_sha(p) for p in [Path(__file__), ROOT/'generate_pads.py', ROOT/'optimize_embeddings.py', *sorted((ROOT/'padopt').glob('*.py'))]},
                     xml_sha=file_sha(base['base_xml']),
                     model_options=[args.device, args.shap_e_dir, args.allow_modified_mc])
-    mp = out/'experiment.json'
-    if mp.exists() and json.loads(mp.read_text(encoding='utf-8')) != manifest:
-        raise RuntimeError('Experiment inputs changed; choose new --out')
-    save_json(mp, manifest)
+    manifest_path = out/'experiment.json'
+    if manifest_path.exists():
+        if not compatible_manifest(manifest, read_json(manifest_path)):
+            raise RuntimeError('Experiment inputs/code changed; choose new --out. Do not edit the previous manifest.')
+        print('[resume] verified existing experiment; keeping experiment.json unchanged', flush=True)
+    else:
+        save_json(manifest_path, manifest)
     incumbent = {r:baseline(configs[r], r) for r in ROLES}
     opts = ['--device',args.device]
     if args.shap_e_dir: opts += ['--shap-e-dir', str(Path(args.shap_e_dir).resolve())]
@@ -544,8 +837,13 @@ def run(args):
             result = trial(configs, incumbent, obj)
             print(obj['name'], result['status'], 'score=', result['score'], 'lift_mm=', result['lift_achieved_mm'], flush=True)
         return
-    with sqlite3.connect(out/'trials.sqlite') as db:
-        db.execute('CREATE TABLE IF NOT EXISTS trials (pair TEXT, object TEXT, result TEXT, PRIMARY KEY(pair, object))')
+    evaluator = FastEvaluator(out, args.reuse_from, args.workers, not args.full_trials)
+    try:
+        evaluator.start()
+        completed = [int(path.parent.name.split('_')[-1]) for path in out.glob('round_*/best_pair.json')
+                     if path.parent.name.split('_')[-1].isdigit()]
+        if completed and args.rounds <= max(completed):
+            raise ValueError('Requested rounds is below already completed rounds; increase --rounds.')
         history = []
         for i in range(args.rounds):
             folder = out/f'round_{i:03d}'; folder.mkdir(exist_ok=True)
@@ -560,14 +858,14 @@ def run(args):
                 cfg = configs[role]; rf = Path(cfg['output_dir'])/f'round_{i:03d}'
                 flags = ['generate', '--role',role, '--config',cfg['config_path'], '--round',i,'--count',args.count,*opts]
                 if i: flags += ['--embedding',Path(cfg['output_dir'])/f'round_{i-1:03d}'/'next_embeddings.pt']
-                run_script('dual_pad.py', flags)
+                run_script(Path(__file__).name, flags)
             scores = {}
             for role in ROLES:
                 cfg = configs[role]; rf = Path(cfg['output_dir'])/f'round_{i:03d}'
                 candidates = [p for p in sorted(rf.glob('pad_*')) if (p/'metadata.json').exists()]
                 if len(candidates) != args.count:
                     raise RuntimeError(f'Expected exactly {args.count} candidates: {rf}')
-                incumbent, scores[role] = rank_role(db, configs, role, candidates, incumbent, objects, rf/'evaluation', args.elites)
+                incumbent, scores[role] = rank_role(evaluator, configs, role, candidates, incumbent, objects, rf/'evaluation', args.elites)
             for role in ROLES:
                 cfg = configs[role]; rf = Path(cfg['output_dir'])/f'round_{i:03d}'
                 bank = rf/'next_embeddings.pt'; elites = rf/'evaluation'/'elites.json'
@@ -581,26 +879,68 @@ def run(args):
             state = {'round':i, **{r:str(incumbent[r].resolve()) for r in ROLES}, 'score':scores['proximal'], 'max_score':len(objects)}
             save_json(done,state); history.append(state); write_csv(out/'history.csv',history)
         save_json(out/'best_pair.json', history[-1])
+    finally:
+        evaluator.close()
     print('Best pair:', out/'best_pair.json')
+
+
+def resolve_view_object(args, out):
+    """Explicit OBJ path/folder wins; otherwise search recorded objects then default folders."""
+    value = args.object
+    requested = Path(value).expanduser()
+    # A path with directories is explicit; don't silently substitute another mesh.
+    if requested.is_absolute() or requested.parent != Path('.') or '/' in value or '\\' in value:
+        if not requested.is_file() or requested.suffix.lower() != '.obj':
+            raise FileNotFoundError(f'OBJ file not found: {requested}')
+        return prepare_object(requested, out / 'view_cache')
+    filename = requested.name if requested.suffix.lower() == '.obj' else requested.name + '.obj'
+    if args.objects:
+        target = Path(args.objects).expanduser() / filename
+        if not target.is_file():
+            raise FileNotFoundError(f'OBJ file not found: {target}')
+        return prepare_object(target, out / 'view_cache')
+    manifest_path = out / 'experiment.json'
+    objects = read_json(manifest_path)['objects'] if manifest_path.is_file() else []
+    matches = [obj for obj in objects if value in (obj['name'], Path(obj['source']).name, obj['source'])]
+    if len(matches) > 1:
+        raise ValueError('Ambiguous object name; specify the OBJ file path or --objects directory.')
+    if matches:
+        obj = matches[0]
+        if all(Path(obj[key]).is_file() for key in ('visual', 'hull')):
+            return obj
+        source = Path(obj['source'])
+        if source.is_file() and file_sha(source) == obj['sha']:
+            return prepare_object(source, out / 'view_cache')
+        raise FileNotFoundError('Recorded mesh cache and matching source missing; specify an OBJ path.')
+    for folder in (ROOT / 'random_objects_filtered', ROOT / 'random_objects'):
+        target = folder / filename
+        if target.is_file():
+            return prepare_object(target, out / 'view_cache')
+    raise FileNotFoundError(f'Object {value} not found. Specify --object PATH or --objects DIR.')
 
 
 def view(args):
     out = Path(args.out).resolve()
     configs = {r:read_config(out/f'{r}_config.json') for r in ROLES}
+    if args.round is not None and (not args.best or args.round < 0):
+        raise ValueError('--round requires --best and a non-negative index.')
+    if int(args.baseline) + int(args.best) + int(bool(args.distal or args.proximal)) != 1:
+        raise ValueError('Choose exactly one: --best, --baseline, or --distal DIR --proximal DIR.')
     if args.baseline:
         pair = {r:baseline(configs[r], r) for r in ROLES}
     elif args.best:
-        pair = json.loads((out/'best_pair.json').read_text(encoding='utf-8'))
+        best_file = out/'best_pair.json' if args.round is None else out/f'round_{args.round:03d}'/'best_pair.json'
+        if not best_file.is_file():
+            raise FileNotFoundError(f'Completed best pair not found: {best_file}. Finish a round or specify --round N.')
+        pair = read_json(best_file)
     elif args.distal and args.proximal:
         pair = {'distal':args.distal,'proximal':args.proximal}
     else:
-        raise ValueError('Use --best or both --distal and --proximal')
+        raise ValueError('Provide both --distal and --proximal.')
     pair = {r:Path(pair[r]).resolve() for r in ROLES}
-    objects = json.loads((out/'experiment.json').read_text(encoding='utf-8'))['objects']
-    matches = [obj for obj in objects if args.object in (obj['name'], Path(obj['source']).name, obj['source'])]
-    if len(matches)!=1:
-        raise ValueError('Object not uniquely found in experiment manifest; pass object_XXXX or its filename')
-    result = trial(configs,pair,matches[0], visualize=True)
+    obj = resolve_view_object(args, out)
+    print(f'[view] distal={pair["distal"]}\n[view] proximal={pair["proximal"]}\n[view] object={obj["source"]}', flush=True)
+    result = trial(configs,pair,obj, visualize=True)
     print(json.dumps(result, indent=2))
     if result['status']=='initial_overlap':
         print('Initial overlap: trial scored zero. Showing initial pose only.')
@@ -610,11 +950,16 @@ def main():
     # Delegate original generation with role-specific geometry adapter.
     if len(sys.argv)>1 and sys.argv[1]=='generate':
         import generate_pads
+        if '--help' in sys.argv[2:] or '-h' in sys.argv[2:]:
+            print('generate requires --role distal|proximal; remaining options:')
+            sys.argv = [sys.argv[0], '--help']
+            generate_pads.main()
+            return
         p=argparse.ArgumentParser(add_help=False); p.add_argument('--role',choices=ROLES,required=True)
         a, rest=p.parse_known_args(sys.argv[2:]); sys.argv=[sys.argv[0],*rest]
         with role_geometry(a.role): generate_pads.main()
         return
-    p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='command',required=True)
+    p=argparse.ArgumentParser(description=__doc__, epilog='Generation: python dual_pad.py generate --help'); sub=p.add_subparsers(dest='command',required=True)
     r=sub.add_parser('run', aliases=['check']); r.add_argument('--config',default='config.json'); r.add_argument('--objects',default='random_objects')
     r.add_argument('--out',default='runs_dual'); r.add_argument('--rounds',type=int,default=5); r.add_argument('--count',type=int,default=100)
     r.add_argument('--elites',type=int,default=12); r.add_argument('--limit-objects',type=int); r.add_argument('--device',default='auto')
@@ -622,8 +967,18 @@ def main():
     r.add_argument('--shap-e-dir'); r.add_argument('--allow-modified-mc',action='store_true')
     r.add_argument('--hold',type=float,default=2.0); r.add_argument('--mass',type=float,default=.05)
     r.add_argument('--x',type=float,default=-.075); r.add_argument('--contact-time',type=float,default=.015); r.add_argument('--friction',type=float,default=1.2)
+    r.add_argument('--workers', type=int, default=min(4, os.cpu_count() or 1), help='CPU simulation processes (1-61)')
+    r.add_argument('--reuse-from', action='append', default=[], help='Previous experiment directory; repeatable')
+    r.add_argument('--full-trials', action='store_true', help='Disable early termination')
     v=sub.add_parser('view'); v.add_argument('--out',default='runs_dual'); v.add_argument('--object',required=True); v.add_argument('--best',action='store_true')
     v.add_argument('--baseline',action='store_true'); v.add_argument('--distal'); v.add_argument('--proximal')
-    a=p.parse_args(); (view if a.command=='view' else run)(a)
+    v.add_argument('--objects', help='OBJ directory for view; accepts objects outside the experiment')
+    v.add_argument('--round', type=int, help='Completed round index for --best')
+    a=p.parse_args()
+    if a.command != 'view' and not 1 <= a.workers <= 61:
+        p.error('--workers must be in [1, 61]')
+    (view if a.command=='view' else run)(a)
 
-if __name__=='__main__': main()
+if __name__=='__main__':
+    mp.freeze_support()
+    main()
