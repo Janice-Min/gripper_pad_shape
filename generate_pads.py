@@ -1,5 +1,12 @@
-"""Generate exactly N valid, distinct pad candidates with Shap-E (default 500)."""
+"""Generate exactly N valid, distinct Shap-E pads, resuming saved attempts.
+
+재개: 같은 설정/출력 폴더를 유지한다. --max-attempts 64는 미완성 후보마다
+이번 실행에서 새로 시도할 횟수이며, 이미 완료한 pad는 다시 생성하지 않는다.
+기존 rejected.jsonl의 마지막 attempt 다음부터 시작한다. 설정 JSON의 seed,
+max_attempts_per_candidate, 품질 기준, 이전 임베딩 파일은 변경하지 않는다.
+"""
 import argparse
+from collections import Counter
 from pathlib import Path
 import hashlib
 import json
@@ -8,6 +15,59 @@ from padopt.common import read_config, save_json, source_signature, file_sha, di
 from padopt.geometry import from_shap_e, save_pad, write_stl
 from padopt.xml_model import build_xml
 from padopt.shap_e_runtime import initialize, load_tensor, seed_everything
+
+
+def seed_for_attempt(base_seed, round_index, index, attempt):
+    # Keep legacy seeds for the first 100 attempts. Simply adding attempt >= 100
+    # would reuse the next candidate's seeds (the legacy index stride is 100).
+    if attempt < 100:
+        return base_seed + round_index * 10000000 + index * 100 + attempt
+    token = f"pad-retry-v1:{base_seed}:{round_index}:{index}:{attempt}".encode()
+    return (int.from_bytes(hashlib.sha256(token).digest()[:8], "big") & ((1 << 62) - 1)) | (1 << 62)
+
+
+def rejection_history(path):
+    """Load old and new rejection records once; only a torn final line is ignored."""
+    next_attempt = {}
+    reasons = {}
+    if not path.is_file():
+        return next_attempt, reasons
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            if number == len(lines):
+                backup = path.with_name("rejected.interrupted.txt")
+                with backup.open("a", encoding="utf-8") as stream:
+                    stream.write(line + "\n")
+                temporary = path.with_suffix(".repair.tmp")
+                temporary.write_text("\n".join(lines[:number - 1]) + "\n", encoding="utf-8")
+                temporary.replace(path)
+                print(f"[resume] Saved interrupted final log line to {backup}", flush=True)
+                continue
+            raise RuntimeError(f"Invalid rejection record: {path}:{number}")
+        index, attempt = record.get("index"), record.get("attempt")
+        if type(index) is not int or type(attempt) is not int or index < 0 or attempt < 0:
+            raise RuntimeError(f"Invalid rejection index/attempt: {path}:{number}")
+        next_attempt[index] = max(next_attempt.get(index, 0), attempt + 1)
+        reasons.setdefault(index, Counter())[str(record.get("reason", "unspecified"))] += 1
+    return next_attempt, reasons
+
+
+def append_rejection(path, record):
+    # Preserve a torn legacy final line as its own line before appending JSON.
+    with path.open("ab+") as stream:
+        end = stream.tell()
+        if end:
+            stream.seek(-1, 2)
+            if stream.read(1) != b"\n":
+                stream.seek(0, 2)
+                stream.write(b"\n")
+        stream.seek(0, 2)
+        stream.write((json.dumps(record) + "\n").encode("utf-8"))
 
 
 def main():
@@ -19,6 +79,7 @@ def main():
     p.add_argument("--shap-e-dir")
     p.add_argument("--device", default="auto")
     p.add_argument("--allow-modified-mc", action="store_true")
+    p.add_argument("--max-attempts", type=int, help="New attempts per unfinished candidate in this invocation; does not change the run signature")
     args = p.parse_args()
     cfg = read_config(args.config)
     count = args.count if args.count is not None else cfg["generation"]["count"]
@@ -26,6 +87,9 @@ def main():
         p.error("count must be positive and round must be non-negative")
     if args.round > 0 and not args.embedding:
         p.error("Later rounds require --embedding; this prevents accidentally starting a new random round.")
+    max_attempts = args.max_attempts if args.max_attempts is not None else cfg["generation"]["max_attempts_per_candidate"]
+    if type(max_attempts) is not int or max_attempts < 1:
+        p.error("max-attempts must be a positive integer")
     rt = initialize(cfg, args.shap_e_dir, args.device, args.allow_modified_mc)
     torch = rt["torch"]
     from shap_e.diffusion.sample import sample_latents
@@ -46,11 +110,17 @@ def main():
         previous = json.loads((folder / "run.json").read_text())
         if previous["signature"] != signature:
             raise RuntimeError("This round already has a different configuration/source. Use a new output_dir.")
-    save_json(folder / "run.json", {"signature": signature, "config": cfg, "round": args.round,
-                                  "embedding_path": str(Path(args.embedding).resolve()) if args.embedding else None,
-                                  "shap_e": rt["provenance"]})
+    else:
+        save_json(folder / "run.json", {"signature": signature, "config": cfg, "round": args.round,
+                                      "embedding_path": str(Path(args.embedding).resolve()) if args.embedding else None,
+                                      "shap_e": rt["provenance"]})
+    rejected_path = folder / "rejected.jsonl"
+    next_attempts, rejection_reasons = rejection_history(rejected_path)
     seen = set()
     successes = 0
+    committed = set()
+    # Preload every completed surface before filling holes, including candidates
+    # after a missing index. Their files and metadata remain untouched.
     for index in range(count):
         candidate = folder / ("pad_" + str(index).zfill(4))
         metadata_file = candidate / "metadata.json"
@@ -60,10 +130,29 @@ def main():
                 raise RuntimeError("Incomplete or incompatible committed candidate: " + str(candidate))
             seen.add(previous["surface_hash"])
             successes += 1
+            committed.add(index)
+    if successes:
+        print(f"[resume] Keeping {successes}/{count} committed pads in {folder}", flush=True)
+    for index in range(count):
+        if index in committed:
             continue
+        candidate = folder / ("pad_" + str(index).zfill(4))
+        metadata_file = candidate / "metadata.json"
         candidate.mkdir(parents=True, exist_ok=True)
-        for attempt in range(cfg["generation"]["max_attempts_per_candidate"]):
-            seed = cfg["generation"]["seed"] + args.round * 10000000 + index * 100 + attempt
+        state_path = candidate / "attempt_state.json"
+        first_attempt = next_attempts.get(index, 0)
+        if state_path.is_file():
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if state.get("run_signature") != signature or type(state.get("next_attempt")) is not int or state["next_attempt"] < 0:
+                raise RuntimeError("Incompatible attempt checkpoint: " + str(state_path))
+            first_attempt = max(first_attempt, state["next_attempt"])
+        if first_attempt:
+            print(f"[resume] {candidate.name}: continuing with attempt {first_attempt} (0-based)", flush=True)
+        reasons = rejection_reasons.setdefault(index, Counter())
+        for attempt in range(first_attempt, first_attempt + max_attempts):
+            seed = seed_for_attempt(cfg["generation"]["seed"], args.round, index, attempt)
+            # Write before GPU work, so interruption cannot lose the attempt cursor.
+            save_json(state_path, {"run_signature": signature, "next_attempt": attempt + 1, "seed": seed})
             seed_everything(torch, seed)
             if bank is None:
                 prompt = cfg["generation"]["prompts"][index % len(cfg["generation"]["prompts"])]
@@ -90,8 +179,13 @@ def main():
                     raise ValueError("Duplicate processed pad surface at 20 micrometre quantization")
                 stats = save_pad(candidate, cfg, s, z, radius, thickness)
             except ValueError as e:
-                with (folder / "rejected.jsonl").open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"index": index, "attempt": attempt, "seed": seed, "reason": str(e)}) + "\n")
+                reason = str(e)
+                reasons[reason] += 1
+                append_rejection(rejected_path, {"index": index, "attempt": attempt, "seed": seed, "reason": reason})
+                print(f"[reject] {candidate.name} attempt={attempt} seed={seed}: {reason}", flush=True)
+                del latent, decoded
+                if rt["device"].type == "cuda":
+                    torch.cuda.empty_cache()
                 continue
             torch.save(latent.detach().cpu(), candidate / "latent.pt")
             torch.save(condition, candidate / "condition.pt")
@@ -113,7 +207,13 @@ def main():
                 torch.cuda.empty_cache()
             break
         else:
-            raise RuntimeError("Could not obtain a valid distinct pad for index " + str(index) + ". See rejected.jsonl; no substitute geometry was inserted.")
+            details = "; ".join(f"{reason} ({number})" for reason, number in reasons.most_common())
+            raise RuntimeError(
+                f"Could not obtain a valid distinct pad for index {index} after {max_attempts} new attempts "
+                f"(attempts {first_attempt}..{first_attempt + max_attempts - 1}). "
+                f"Committed pads are preserved. Rerun the same command to continue with new seeds. "
+                f"Rejection history: {details}. See {rejected_path}; no substitute geometry was inserted."
+            )
     save_json(folder / "generation_summary.json", {"requested": count, "completed": successes, "source": "shap_e"})
     print("Complete: " + str(successes) + " Shap-E pads (one mirrored pair per candidate).")
 

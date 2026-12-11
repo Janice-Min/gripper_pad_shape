@@ -2,7 +2,7 @@
 # dual_pad.py | 통합 실행 안내 (Windows PowerShell)
 # =============================================================================
 # 기존 dual_pad.py + dual_pad_fast.py를 통합한 파일. 프로젝트 루트에 저장.
-# generate_pads.py, optimize_embeddings.py, config.json, padopt/는 그대로 사용.
+# 함께 제공한 generate_pads.py도 교체한다. config.json, padopt/는 그대로 사용.
 # 가상환경 활성화 후 아래 명령을 한 줄씩 실행한다.
 #
 # [1] 실행 명령어 예시
@@ -49,6 +49,9 @@
 # --out runs_dual          : 실험 결과 폴더. 기존 설정이 다르면 새 폴더 지정.
 # --rounds 5               : 총 라운드 수. 기존 완료 라운드를 포함한다.
 # --count 100              : 링크별 pad 후보 수. 한 라운드 총 200개.
+# --max-attempts 64        : 미완성 후보마다 이번 실행에서 새로 시도할 횟수.
+#                           완료 후보는 보존하고 실패 attempt 다음 seed부터 재개.
+#                           기존 설정 JSON을 바꿀 필요가 없다.
 # --elites 12              : 링크별 상위 후보 수. 1 <= elites <= count.
 # --limit-objects N        : 파일명 순서상 첫 N개 OBJ. 생략하면 폴더 전체.
 # --skip-invalid-objects   : 불량 OBJ를 기록하고 제외. 기본은 오류 시 중단.
@@ -89,6 +92,7 @@
 # --config PATH         : 링크별 설정 파일.
 # --round N             : 생성 라운드 (0부터 시작, 기본 0).
 # --count N             : 생성 후보 수. 생략 시 config 값.
+# --max-attempts N      : 이번 실행의 미완성 후보별 재시도 횟수.
 # --embedding FILE      : 이전 라운드 next_embeddings.pt (round > 0 필수).
 # --device / --shap-e-dir / --allow-modified-mc : run과 동일.
 #
@@ -108,7 +112,7 @@
 # best_pair.json           : 마지막 완료 최적 조합.
 # 조기 종료 행의 metrics_complete=False, early_terminated=True: 점수는 유효하지만
 # 전체 시간의 물리 지표는 불완전하다. 전체 지표 분석은 full-trials 사용.
-# 이전 두 첨부 파일의 해시만 명시적으로 호환하며 나머지 코드/설정/형상은 검증.
+# 확인된 이전 코드와 이번 재개 수정본의 해시만 호환하며 설정/형상은 검증.
 # 동일 폴더 재실행은 기존 설정과 물체 목록을 유지해야 한다. --rounds는 늘릴 수 있다.
 # 중단 전에 커밋한 평가를 재사용한다. runs_dual 등 원본 캐시 폴더는 보존한다.
 # =============================================================================
@@ -544,6 +548,11 @@ def same_pad(current, previous):
 LEGACY_DUAL_HASHES = ['253c228e97384de66317aa75b8e2ebe0f3ce90b51aa9a69879119ef1fecbe3ed', '3af878f71d241c76af8b76f9276f1f71684eac3b042c61c691c3dacc0db1b9f8', '7263e54a84ac65c59700f63bb125ad1ec86f0be511e0202307f0c2a21a198e8e', 'cd96ffaafa0f0ea1c2c293b64ac55418944d776b06c16a35bcf4f71d7c2c1bc5']
 LEGACY_FAST_HASHES = ['280daca805f4953c733d4141f9d3b5c273b0a2025599555293b31d1b23ed0c31', '5659eaf2713ca28bcd37c5f62bbb7879e4162c7cac4b82624f1d90cb0562e02f', 'd132ad6f1156909baa340d7e826c84979a9bd21a0ff8b724cb4d62b6f387db87', 'd8d4b96ce6fc8f8205faf70a473fbd6df621902b9d389c5401acf5489750fc22']
 
+# Filled below with exact verified source hashes, including Windows newlines/BOM.
+RESUME_DUAL_HASHES = ["1ff4df595def4ddc0b4b09c1f65342a1cdbbf37ce914f7a51f1945453a8b9d48", "620bb2b82422411d75bfc10749c3d9580de7aa6551b8bca79191437b80561cad", "6ce61bdfe2ef027701be671fc513f90eaf917a370faca8b98d197a2b26b5320c", "763a58793144fa090c1992d771233df5bfb00d8e0a633b647387a6a94e809316", "a6b5f65719a7e15ace5266c6561922148c8ecb09a59042064074662f8cce7c0f", "b56c99a9a1f86f114eddbe9865144c17551aa3e47d4da6d3f68f42f512c58961", "f1dd8a56df575574df5081b5e8e8379d0c68a064329e7644be01d778cb1fac1b", "fcdfd942fbd33ffc62a08e9122472ab52039977bc4eb81a2e0194307e50f2877"]
+RESUME_GENERATOR_HASHES = ["255a83db371ab9f77c285c2cb095b6bf4d3bea6c8906234352910b23930b4722", "4c6bd77dd509586c95756e1487d3893f36c3507ee822ff0177aab06a881f7022", "50b994462692a7def8883c801e4e3a4b98728aca99af2247cb6ca2ae0cdf559d", "7ea990c78a713348d520bd4a1ccfe73175ee912aca54361c9cadea55096e0dd8", "b03293209fc335705a427be0d09a4b22bae769eaab50a5d4828571a104ac7914", "cc036e742f00467d3b7c4518222a80922bcef76b0be494dfb6bca5d8d4f8e0e4", "cc978eade54836511d2a8b74a6ac112a0629efb05c98fdb0af15f4ed4beaf9ca", "d782a6fed01fda01e808d9d5116c5fab3a886aee0f23cf888362f695d5d3fe4a"]
+LEGACY_DUAL_HASHES += RESUME_DUAL_HASHES
+
 
 @lru_cache(maxsize=1)
 def current_code_hashes():
@@ -556,8 +565,13 @@ def current_code_hashes():
 def compatible_code(a, b):
     a, b = dict(a or {}), dict(b or {})
     x, y = a.pop('dual_pad.py', None), b.pop('dual_pad.py', None)
+    gx, gy = a.pop('generate_pads.py', None), b.pop('generate_pads.py', None)
+    # Only the inspected generator and this exact resume patch may differ.
+    # Geometry, evaluation, optimization and all other hashes must still match.
+    known_generators = set(RESUME_GENERATOR_HASHES)
+    generation_matches = (gx == gy or (gx in known_generators and gy in known_generators))
     trusted = set(LEGACY_DUAL_HASHES) | current_code_hashes()
-    return a == b and x in trusted and y in trusted
+    return a == b and generation_matches and x in trusted and y in trusted
 
 
 def compatible_manifest(current, previous):
@@ -569,7 +583,7 @@ def validate_fast_manifest(root, early=None):
     path = root / 'fast_execution.json'
     protocol = read_json(path)
     if (protocol.get('experiment_sha') != file_sha(root / 'experiment.json')
-            or protocol.get('wrapper_sha') not in set(LEGACY_FAST_HASHES) | current_code_hashes()
+            or protocol.get('wrapper_sha') not in set(LEGACY_FAST_HASHES) | set(RESUME_DUAL_HASHES) | current_code_hashes()
             or type(protocol.get('early_stop')) is not bool
             or (early is not None and protocol['early_stop'] != early)):
         raise RuntimeError(f'Fast cache protocol mismatch: {path}. Preserve old files; use a fresh --out or matching settings.')
@@ -856,7 +870,8 @@ def run(args):
             # Generate both independent populations before ranking either.
             for role in ROLES:
                 cfg = configs[role]; rf = Path(cfg['output_dir'])/f'round_{i:03d}'
-                flags = ['generate', '--role',role, '--config',cfg['config_path'], '--round',i,'--count',args.count,*opts]
+                flags = ['generate', '--role',role, '--config',cfg['config_path'], '--round',i,'--count',args.count,
+                         '--max-attempts',args.max_attempts,*opts]
                 if i: flags += ['--embedding',Path(cfg['output_dir'])/f'round_{i-1:03d}'/'next_embeddings.pt']
                 run_script(Path(__file__).name, flags)
             scores = {}
@@ -963,6 +978,7 @@ def main():
     r=sub.add_parser('run', aliases=['check']); r.add_argument('--config',default='config.json'); r.add_argument('--objects',default='random_objects')
     r.add_argument('--out',default='runs_dual'); r.add_argument('--rounds',type=int,default=5); r.add_argument('--count',type=int,default=100)
     r.add_argument('--elites',type=int,default=12); r.add_argument('--limit-objects',type=int); r.add_argument('--device',default='auto')
+    r.add_argument('--max-attempts',type=int,default=64,help='New attempts per unfinished pad this invocation; keeps saved pads/configuration')
     r.add_argument('--skip-invalid-objects',action='store_true',help='Exclude irreparable objects, record reasons in objects_validation.json, and evaluate only valid objects')
     r.add_argument('--shap-e-dir'); r.add_argument('--allow-modified-mc',action='store_true')
     r.add_argument('--hold',type=float,default=2.0); r.add_argument('--mass',type=float,default=.05)
@@ -977,6 +993,8 @@ def main():
     a=p.parse_args()
     if a.command != 'view' and not 1 <= a.workers <= 61:
         p.error('--workers must be in [1, 61]')
+    if a.command != 'view' and a.max_attempts < 1:
+        p.error('--max-attempts must be positive')
     (view if a.command=='view' else run)(a)
 
 if __name__=='__main__':
